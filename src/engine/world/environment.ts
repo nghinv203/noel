@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import type { QualitySettings } from '../quality'
-import { seeded, sharedTime } from '../shared'
+import { seeded, sharedPixelRatio, sharedTime } from '../shared'
 
 export interface Environment {
   sky: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>
@@ -104,7 +104,7 @@ export function createEnvironment(
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
-      uniforms: { uTime: sharedTime, uNight: night, uPR: { value: renderer.getPixelRatio() } },
+      uniforms: { uTime: sharedTime, uNight: night, uPR: sharedPixelRatio },
       vertexShader: /* glsl */ `
         attribute float aSeed;
         uniform float uTime; uniform float uNight; uniform float uPR;

@@ -4,8 +4,8 @@ import type { BeatId } from '../state/director'
 import { BEATS_PER_BAR, LOOP_BEATS, SCORE, TEMPO, type Layer, type NoteEvent } from './violinScore'
 
 /**
- * Âm thanh của trải nghiệm. AudioContext chỉ được tạo trong một cử chỉ của
- * người dùng (chạm mở quà hoặc nút nhạc) để tuân thủ chính sách autoplay.
+ * Âm thanh của trải nghiệm. AudioContext được dựng sẵn lúc loading (tạm dừng, im lặng) và chỉ
+ * phát sau cử chỉ đầu tiên của người dùng (chạm mở quà) để tuân thủ chính sách autoplay.
  */
 const state = reactive({
   initialized: false,
@@ -20,6 +20,7 @@ let sfxBus: GainNode
 let reverbSend: GainNode
 const layerGains = {} as Record<Layer, GainNode>
 let overrideBuffer: AudioBuffer | null = null
+let overrideReady: Promise<AudioBuffer | null> = Promise.resolve(null)
 let overrideSource: AudioBufferSourceNode | null = null
 let schedulerId: number | null = null
 let loopStart = 0
@@ -28,7 +29,8 @@ let loopCount = 0
 let currentBeat: BeatId = 'gift'
 
 const SEC_PER_BEAT = 60 / TEMPO
-const LOOKAHEAD = 0.5
+/** Đặt lịch trước đủ xa để nhạc không hụt nốt khi luồng chính bận. */
+const LOOKAHEAD = 1.5
 
 /** Nếu có file nhạc riêng (vd. bản violin bạn có bản quyền) thì phát lặp file đó thay cho bản tự sáng tác. */
 async function loadOverride(): Promise<AudioBuffer | null> {
@@ -41,12 +43,15 @@ async function loadOverride(): Promise<AudioBuffer | null> {
   }
 }
 
-function impulse(context: AudioContext, seconds: number, decay: number) {
+function impulse(context: AudioContext, seconds: number) {
   const len = Math.floor(context.sampleRate * seconds)
   const buf = context.createBuffer(2, len, context.sampleRate)
   for (let ch = 0; ch < 2; ch++) {
     const data = buf.getChannelData(ch)
-    for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, decay)
+    for (let i = 0; i < len; i++) {
+      const k = 1 - i / len
+      data[i] = (Math.random() * 2 - 1) * k * k * Math.sqrt(k) // ≈ k^2.5, rẻ hơn Math.pow: hàm này chạy đúng lúc chạm mở quà
+    }
   }
   return buf
 }
@@ -65,11 +70,14 @@ function playNote(ev: NoteEvent, when: number) {
   const dur = Math.max(0.4, ev.dur * SEC_PER_BEAT - 0.04)
   const vel = ev.vel * (0.94 + Math.random() * 0.12)
   const end = when + dur
+  // chờ âm tắt hẳn (~e^-6) rồi mới dừng dao động, dừng sớm sẽ nghe tiếng tách
+  const stopAt = end + p.release * 2
 
   const amp = ctx.createGain()
   amp.gain.setValueAtTime(0, when)
-  amp.gain.linearRampToValueAtTime(vel, when + p.attack)
-  amp.gain.setValueAtTime(vel * 0.92, Math.max(when + p.attack + 0.01, end - 0.05))
+  const attack = Math.min(p.attack, dur * 0.6)
+  amp.gain.linearRampToValueAtTime(vel, when + attack)
+  amp.gain.linearRampToValueAtTime(vel * 0.92, end) // lơi dần, không nhảy bậc (nhảy bậc nghe thành tiếng lụp bụp)
   amp.gain.setTargetAtTime(0, end, p.release / 3)
 
   const lp = ctx.createBiquadFilter()
@@ -102,11 +110,11 @@ function playNote(ev: NoteEvent, when: number) {
     depth.connect(o.detune)
     o.connect(lp)
     o.start(when)
-    o.stop(end + p.release + 0.2)
+    o.stop(stopAt)
     return o
   })
   lfo.start(when)
-  lfo.stop(end + p.release + 0.2)
+  lfo.stop(stopAt)
   oscs[0].onended = () => amp.disconnect()
 }
 
@@ -147,7 +155,7 @@ function startMusic() {
 }
 
 function applyMood(beat: BeatId, ramp = 2.5) {
-  if (!ctx) return
+  if (!ctx || !state.initialized) return
   const mood = audioConfig.mood[beat]
   const now = ctx.currentTime
   musicBus.gain.cancelScheduledValues(now)
@@ -169,60 +177,73 @@ function resumeOnTouch() {
   if (ctx && ctx.state !== 'running' && !document.hidden) void ctx.resume()
 }
 
+/**
+ * Dựng AudioContext và toàn bộ đường tiếng (chưa phát gì, trình duyệt giữ ở trạng thái tạm dừng).
+ * Tốn 100–150 ms nên gọi từ màn loading, để cú chạm mở quà không bị khựng.
+ */
+function prepare() {
+  if (ctx) return
+  const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
+  ctx = new AC()
+  master = ctx.createGain()
+  master.gain.value = 0
+  const comp = ctx.createDynamicsCompressor()
+  comp.threshold.value = -14
+  comp.ratio.value = 3
+  master.connect(comp).connect(ctx.destination)
+
+  const reverb = ctx.createConvolver()
+  reverb.buffer = impulse(ctx, 3.2)
+  reverbSend = ctx.createGain()
+  reverbSend.gain.value = 0.38
+  reverbSend.connect(reverb).connect(master)
+
+  musicBus = ctx.createGain()
+  musicBus.gain.value = 0
+  // lọc ấm cuối đường nhạc: cắt phần chói của răng cưa, giữ tiếng dây mềm
+  const warm = ctx.createBiquadFilter()
+  warm.type = 'lowpass'
+  warm.frequency.value = 2000
+  warm.Q.value = 0.5
+  musicBus.connect(warm)
+  warm.connect(master)
+  warm.connect(reverbSend)
+  sfxBus = ctx.createGain()
+  sfxBus.gain.value = 0.35
+  // hiệu ứng (chuông, lấp lánh) cũng qua lọc ấm và nhỏ hơn để không át nhạc
+  const sfxWarm = ctx.createBiquadFilter()
+  sfxWarm.type = 'lowpass'
+  sfxWarm.frequency.value = 2600
+  sfxBus.connect(sfxWarm)
+  sfxWarm.connect(master)
+  sfxWarm.connect(reverbSend)
+  for (const layer of ['bass', 'pad', 'melody'] as Layer[]) {
+    layerGains[layer] = ctx.createGain()
+    layerGains[layer].connect(musicBus)
+  }
+  overrideReady = loadOverride()
+}
+
 /** Gọi trong cử chỉ người dùng. An toàn khi gọi nhiều lần. */
 async function init(): Promise<void> {
   if (state.initialized) return
   state.initialized = true
+  state.error = false
   try {
-    const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
-    ctx = new AC()
-    void ctx.resume()
-    master = ctx.createGain()
-    master.gain.value = 0
-    const comp = ctx.createDynamicsCompressor()
-    comp.threshold.value = -14
-    comp.ratio.value = 3
-    master.connect(comp).connect(ctx.destination)
-
-    const reverb = ctx.createConvolver()
-    reverb.buffer = impulse(ctx, 3.2, 2.6)
-    reverbSend = ctx.createGain()
-    reverbSend.gain.value = 0.38
-    reverbSend.connect(reverb).connect(master)
-
-    musicBus = ctx.createGain()
-    musicBus.gain.value = 0
-    // lọc ấm cuối đường nhạc: cắt phần chói của răng cưa, giữ tiếng dây mềm
-    const warm = ctx.createBiquadFilter()
-    warm.type = 'lowpass'
-    warm.frequency.value = 2000
-    warm.Q.value = 0.5
-    musicBus.connect(warm)
-    warm.connect(master)
-    warm.connect(reverbSend)
-    sfxBus = ctx.createGain()
-    sfxBus.gain.value = 0.35
-    // hiệu ứng (chuông, lấp lánh) cũng qua lọc ấm và nhỏ hơn để không át nhạc
-    const sfxWarm = ctx.createBiquadFilter()
-    sfxWarm.type = 'lowpass'
-    sfxWarm.frequency.value = 2600
-    sfxBus.connect(sfxWarm)
-    sfxWarm.connect(master)
-    sfxWarm.connect(reverbSend)
-    for (const layer of ['bass', 'pad', 'melody'] as Layer[]) {
-      layerGains[layer] = ctx.createGain()
-      layerGains[layer].connect(musicBus)
-    }
+    prepare()
     document.addEventListener('visibilitychange', onVisibility)
     document.addEventListener('pointerdown', resumeOnTouch, { passive: true })
     // nhạc luôn bật: fade in ngay từ cú chạm đầu tiên
     setMusic(true)
-    overrideBuffer = await loadOverride()
+    overrideBuffer = await overrideReady
     startMusic()
     applyMood(currentBeat, audioConfig.fadeInSeconds)
   } catch {
     state.error = true
     state.musicOn = false
+    void ctx?.close()
+    ctx = null
+    state.initialized = false // cú chạm sau được thử lại
   }
 }
 
@@ -269,7 +290,8 @@ function noise(start: number, dur: number, gain: number, filterFreq: number, q =
   f.frequency.value = filterFreq
   f.Q.value = q
   const g = ctx.createGain()
-  g.gain.setValueAtTime(gain, start)
+  g.gain.setValueAtTime(0, start)
+  g.gain.linearRampToValueAtTime(gain, start + Math.min(0.02, dur * 0.25))
   g.gain.exponentialRampToValueAtTime(0.0005, start + dur)
   src.connect(f).connect(g).connect(sfxBus)
   src.start(start)
@@ -341,6 +363,7 @@ export const barSeconds = BEATS_PER_BAR * SEC_PER_BEAT
 
 export const audio = {
   state: readonly(state),
+  prepare,
   init,
   setBeat,
   sfx,

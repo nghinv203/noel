@@ -40,7 +40,7 @@ main.ts → App.vue
 | Pháo hoa (hạt/burst) | 140 | 100 | 60 |
 | Hoa instanced | 700 | 450 | 250 |
 
-Chọn tier theo chuỗi GPU, `deviceMemory`, `hardwareConcurrency`, màn hình/touch; GPU tích hợp của laptop (Intel/Iris/UHD, Radeon Graphics) xếp MEDIUM. Ghi đè bằng `?tier=`. Khi chạy, nếu frame time trung bình > 22 ms trong 3 giây thì hạ dần: bloom → DPR → shadow (bloom tốn nhất mà ít ảnh hưởng độ nét nhất).
+Chọn tier theo chuỗi GPU, `deviceMemory`, `hardwareConcurrency`, màn hình/touch; GPU tích hợp của laptop (Intel/Iris/UHD, Radeon Graphics) xếp MEDIUM. Ghi đè bằng `?tier=`. Khi chạy, nếu frame time trung bình > 22 ms trong 3 giây thì hạ dần: tắt bloom → giảm DPR → bóng cập nhật 1/3 số frame. Không bậc nào làm shader biên dịch lại (composer vẫn giữ khi tắt bloom). Hai bậc liền không nhanh lên được (vd. máy tự giới hạn 30 fps) thì dừng.
 
 Bloom (chỉ HIGH) dùng ngưỡng 1.5: chỉ vật phát sáng (đèn, đèn lồng, ngôi sao) mới loé; ngưỡng thấp hơn làm cả mặt tuyết loang sương sữa.
 
@@ -50,6 +50,15 @@ Bloom (chỉ HIGH) dùng ngưỡng 1.5: chỉ vật phát sáng (đèn, đèn l�
 Mỗi shot = `{ target, dir, radius }`. Khoảng cách được tính sao cho một khối cầu bán kính `radius` nằm gọn trong khung, theo cả FOV ngang và FOV dọc (dùng FOV gốc, nên zoom FOV không bị khoảng cách bù trừ). Màn dọc cho tràn ngang ×1.35 để camera không phải lùi quá xa và chỉ dùng ~78% chiều cao (tablet dọc gần vuông cũng có chữ trên/dưới); màn ngang chỉ cho chủ thể dùng ~64% chiều cao vì khu chữ chiếm phần đáy. Khi khu chữ hiện (phase ≠ cinematic), `setViewOffset` đẩy chủ thể lên (dọc 17%, ngang 16%; màn kết đẩy xuống 12% vì chữ nằm trên; trang đầu đẩy xuống 6–8% vì chữ ở cả trên lẫn dưới).
 
 Một camera chỉ có một chuyển động: `moveTo` mới (hoặc `cut`) huỷ chuyển động đang chạy. Điểm xuất phát được chốt ở `onStart` **hoặc** ở lần `onUpdate` đầu tiên — GSAP có lúc bỏ qua `onStart` khi lần render đầu của tween bị chặn sự kiện (timeline mới tạo ngay trong callback của timeline cũ bị kill), và trước đây khi đó camera bay từ gốc toạ độ (trong lòng cây thông).
+
+Chuyển động bị thay thế để lại **đà** (`v0·t·e^(−t/τ)`), nên bấm Tiếp tục khi camera đang bay không làm nó khựng. Zoom là hệ số trên FOV gốc, giữ qua resize và được beat runner thả về 1 từ từ. Độ đẩy khung (lift) là lò xo tắt dần tới hạn, khởi động từ vận tốc 0.
+
+## Chống khựng
+- **Số đèn không đổi giữa các beat.** Three.js biên dịch lại mọi vật liệu khi số đèn đang hiện thay đổi. `world.pose()` giữ tổng cố định: hộp quà bù bằng đèn tắt, cảnh pha lê mượn suất của các đèn lồng ở xa. Thêm/bớt đèn thì phải giữ quy tắc này (kiểm bằng `renderer.info.programs.length` qua cả luồng: không được tăng).
+- **Làm ấm GPU lúc loading:** `Engine.compile()` biên dịch một lần, `Engine.prime()` vẽ thử ba beat để geometry, texture, shadow map lên GPU trước.
+- **Hoà cảnh:** đổi beat thì khung hình cuối được chép lên canvas `.dissolve` rồi tan dần trên cảnh mới; mọi thay đổi tức thời của `pose()` nằm bên dưới. Màn che đang kín (gift → garden) thì bỏ qua.
+- **Thời gian:** shader dùng tổng `dt` đã kẹp (50 ms), GSAP `lagSmoothing(50, 50)` cùng ngưỡng → máy khựng thì cảnh chậm lại chứ không nhảy cóc.
+- **CSS:** không animate `filter: blur` hay `box-shadow`; chỉ `opacity`/`transform`.
 
 Quầng sáng cộng sáng (`glowSprite(…, behind)`) được đẩy lùi ra sau vật thể theo hướng nhìn mỗi frame, nên ngôi sao/trái tim xoay không bị nửa gần camera cộng trắng thành "khuyết". Camera di chuyển theo đường cong Bezier bậc hai (có độ vồng `arc`) bằng GSAP. Khi resize, vị trí của shot hiện tại được tính lại.
 
@@ -74,8 +83,8 @@ Quầng sáng cộng sáng (`glowSprite(…, behind)`) được đẩy lùi ra s
 Mỗi beat: `enter(ctx)` gọi `world.pose(beat)` để đưa world về trạng thái chuẩn của beat (giúp replay/nhảy cảnh luôn đúng), rồi dựng timeline GSAP. Timeline của beat trước bị kill khi đổi beat. `interact(ctx)` xử lý cú chạm.
 
 ## Audio (`src/audio/`)
-- AudioContext chỉ được tạo trong lần chạm đầu tiên.
-- Nhạc: bản violin tự sáng tác (`violinScore.ts`, 16 ô nhịp, 58 BPM, giai điệu hạ một quãng tám cho ấm, 3 lớp: cello trầm, dàn dây ngân, violin solo). Mỗi nốt là hai oscillator răng cưa lệch nhẹ → lowpass → peaking ~1,2 kHz → envelope kéo cung, vibrato vào dần; không cần file mẫu. Reverb là ConvolverNode với impulse tự sinh. Nhạc **luôn bật** (không có nút tắt): fade in từ cú chạm đầu tiên, tạm dừng khi ẩn tab, tự phát lại khi quay về hoặc chạm lại.
+- AudioContext và đường tiếng được dựng lúc loading (`audio.prepare()`, tạm dừng, im lặng) vì tốn 100–150 ms; chỉ phát từ lần chạm đầu tiên (`audio.init()`).
+- Nhạc: bản violin tự sáng tác (`violinScore.ts`, 16 ô nhịp, 58 BPM, giai điệu hạ một quãng tám cho ấm, 3 lớp: cello trầm, dàn dây ngân, violin solo). Mỗi nốt là một oscillator răng cưa và một tam giác lệch nhẹ → lowpass → peaking ~1,2 kHz → envelope kéo cung, vibrato vào dần; không cần file mẫu. Reverb là ConvolverNode với impulse tự sinh. Nhạc **luôn bật** (không có nút tắt): fade in từ cú chạm đầu tiên, tạm dừng khi ẩn tab, tự phát lại khi quay về hoặc chạm lại.
 - Nếu có `public/audio/violin.mp3` thì phát file đó lặp lại thay cho bộ lập lịch.
 - Âm lượng và số lớp nhạc đổi theo beat (`audio.config.ts`). Mọi SFX đều tổng hợp bằng Web Audio.
 

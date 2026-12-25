@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { seeded, sharedTime } from '../shared'
+import { seeded, sharedPixelRatio, sharedTime } from '../shared'
 
 /* ---------------------------------------------------------------
  * Burst: một chùm hạt nổ tung (pháo hoa, ánh sáng mở quà).
@@ -22,7 +22,7 @@ export interface BurstOptions {
   additive?: boolean
 }
 
-export function createBurst(opts: BurstOptions, pixelRatio: number): Burst {
+export function createBurst(opts: BurstOptions): Burst {
   const rand = seeded(opts.seed ?? 3)
   const dirs = new Float32Array(opts.count * 4)
   for (let i = 0; i < opts.count; i++) {
@@ -45,7 +45,7 @@ export function createBurst(opts: BurstOptions, pixelRatio: number): Burst {
     uGravity: { value: opts.gravity },
     uLife: { value: opts.life },
     uSize: { value: opts.size },
-    uPR: { value: pixelRatio },
+    uPR: sharedPixelRatio,
   }
   const mat = new THREE.ShaderMaterial({
     transparent: true,
@@ -148,7 +148,7 @@ function heartTexture() {
   return heartTex
 }
 
-export function createMotes(o: MotesOptions, pixelRatio: number): Motes {
+export function createMotes(o: MotesOptions): Motes {
   const rand = seeded(o.seed ?? 11)
   const pos = new Float32Array(o.count * 3)
   const seed = new Float32Array(o.count)
@@ -175,7 +175,7 @@ export function createMotes(o: MotesOptions, pixelRatio: number): Motes {
     uniforms: {
       uTime: sharedTime,
       uOpacity: opacity,
-      uPR: { value: pixelRatio },
+      uPR: sharedPixelRatio,
       uSize: { value: o.size },
       uHeight: { value: o.height },
       uBaseY: { value: o.center.y },

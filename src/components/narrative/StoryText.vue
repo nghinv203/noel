@@ -44,7 +44,6 @@ const enDelay = computed(() => `${500 + words.value.length * 70}ms`)
   from {
     opacity: 0;
     transform: translateY(9px);
-    filter: blur(6px);
   }
 }
 .en {

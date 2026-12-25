@@ -24,7 +24,7 @@ function open() {
     <div class="top">
       <h1 class="title" :aria-label="`${cfg.address} ${cfg.title}`">
         <span class="address" aria-hidden="true">
-          <span v-for="(ch, i) in letters" :key="i" class="ch" :style="{ '--i': i }">{{ ch }}</span>
+          <span v-for="(ch, i) in letters" :key="i" class="ch" :data-ch="ch" :style="{ '--i': i }">{{ ch }}</span>
           <svg class="swash" viewBox="0 0 220 24" preserveAspectRatio="none" aria-hidden="true">
             <path d="M6 16 C 52 4, 96 24, 142 13 S 204 6, 214 11" pathLength="1" />
           </svg>
@@ -85,7 +85,7 @@ function open() {
   font-weight: 500;
 }
 
-/* "Hoa," — chữ lớn, từng ký tự rơi nhẹ từ nhoè sang nét */
+/* "Hoa," — chữ lớn, từng ký tự hiện ra từ một quầng sáng mềm rồi quầng sáng tan đi */
 .address {
   position: relative;
   display: block;
@@ -98,14 +98,30 @@ function open() {
   padding-bottom: 0.12em;
 }
 .ch {
+  position: relative;
   display: inline-block;
   animation: ch-in 1200ms var(--ease-out) calc(450ms + var(--i) * 120ms) both;
 }
 @keyframes ch-in {
   from {
     opacity: 0;
-    transform: translateY(0.35em) rotate(-5deg);
-    filter: blur(14px);
+    transform: translateY(0.3em) rotate(-4deg);
+  }
+}
+/* bản nhoè dựng sẵn bằng text-shadow, chỉ đổi độ mờ: animate filter: blur bắt máy vẽ lại chữ mỗi frame */
+.ch::before {
+  content: attr(data-ch);
+  position: absolute;
+  inset: 0;
+  color: transparent;
+  text-shadow: 0 0 14px rgb(255 226 234 / 0.95), 0 0 34px rgb(247 201 212 / 0.8);
+  opacity: 0;
+  animation: ch-glow 2200ms ease-in-out calc(450ms + var(--i) * 120ms) both;
+  pointer-events: none;
+}
+@keyframes ch-glow {
+  35% {
+    opacity: 1;
   }
 }
 .swash {
@@ -152,7 +168,6 @@ function open() {
   from {
     opacity: 0;
     transform: translateY(10px);
-    filter: blur(6px);
   }
 }
 .subtitle {
@@ -174,17 +189,14 @@ function open() {
   position: absolute;
   inset: -2px;
   border-radius: var(--radius-pill);
-  box-shadow: 0 0 0 0 rgb(247 201 212 / 0.55);
-  animation: breathe 2.8s ease-out 4s infinite;
+  box-shadow: 0 0 26px 5px rgb(247 201 212 / 0.5);
+  opacity: 0;
+  animation: breathe 3.2s ease-in-out 4s infinite; /* chỉ đổi độ mờ: không vẽ lại bóng mỗi frame */
   pointer-events: none;
 }
 @keyframes breathe {
-  0% {
-    box-shadow: 0 0 0 0 rgb(247 201 212 / 0.5);
-  }
-  70%,
-  100% {
-    box-shadow: 0 0 0 16px rgb(247 201 212 / 0);
+  50% {
+    opacity: 1;
   }
 }
 .hint {
@@ -209,7 +221,8 @@ function open() {
     animation-name: fade-only;
     animation-duration: 600ms;
   }
-  .cta::before {
+  .cta::before,
+  .ch::before {
     animation: none;
   }
   .swash path {

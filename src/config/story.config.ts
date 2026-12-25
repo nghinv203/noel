@@ -67,15 +67,14 @@ export const storyConfig = {
   },
 
   letter: {
-    greeting: 'Em Hoa à,',
+    greeting: 'Hoa ơi, tối nay đi chơi về em có mệt không?',
     paragraphs: [
-      'Giáng Sinh năm nay, anh muốn dành tặng em một điều gì đó thật đặc biệt. Anh không chọn một món quà quá lớn. Anh chỉ muốn tự tay làm nên khu vườn nhỏ này, nơi có tuyết rơi, có ánh đèn ấm và có hai người bạn nhỏ luôn đi cạnh nhau.',
-      'Anh không giỏi nói những lời hoa mỹ, nên anh chỉ nói điều thật lòng: cảm ơn em vì đã xuất hiện. Có em, những ngày bình thường của anh cũng trở nên dịu dàng hơn. Anh thấy mình muốn cố gắng nhiều hơn, kiên nhẫn hơn và biết trân trọng những điều nhỏ bé hơn.',
-      'Anh vẫn nhớ ngày đầu tiên anh lấy hết can đảm để nói lời yêu em. Với anh, đó không chỉ là một lời tỏ tình, mà là lúc anh chọn mở lòng mình với một người thật quan trọng. Đến bây giờ, anh vẫn biết ơn vì hôm ấy mình đã đủ dũng cảm.',
-      'Anh không hứa những điều lớn lao. Anh chỉ hứa sẽ lắng nghe em nhiều hơn, ở bên em cả những ngày vui lẫn những ngày mệt mỏi, ủng hộ những điều em muốn làm và chăm sóc em bằng tất cả sự chân thành anh có.',
-      'Mong rằng sau mùa Giáng Sinh này, chúng mình sẽ còn cùng nhau đón thêm thật nhiều mùa Giáng Sinh nữa. Có thể không phải lúc nào cũng hoàn hảo, nhưng mình luôn có nhau.',
+      'Về đến nhà rồi mà anh vẫn còn thấy vui lây từ buổi tối nay. Nghĩ cũng nhanh thật, mới có một tháng thôi mà anh thấy thời gian trôi vèo một cái, ngày nào cũng thấy nhẹ nhõm và vui hơn hẳn từ lúc có em. Trước đây Noel với anh cũng chỉ là một ngày bình thường thôi, ra đường thấy đông người, trời lại lạnh. Nhưng năm nay tự nhiên thấy khác hẳn, chỉ vì có một người để hẹn đi chơi, để đi dạo cùng và để quan tâm.',
+      'Tự nhiên tối nay đi dưới trời se lạnh lại nhớ hôm đầu tiên anh lấy hết can đảm nói lời yêu em. Nghĩ lại vẫn thấy lúc đó mình hơi ngốc, tim đập thình thịch, nói năng chẳng đâu vào đâu. Trong đầu thì nghĩ bao nhiêu thứ nhưng lúc mở miệng ra lại cứ lúng túng. May mà Hoa không chê anh vụng về, còn chịu làm người yêu anh nữa.',
+      'Một tháng chưa phải là dài, chúng mình vẫn còn nhiều chuyện chưa biết hết về nhau và đang tìm hiểu nhau mỗi ngày. Anh chẳng hứa gì xa xôi đâu, chỉ mong từ giờ về sau sẽ luôn kiên nhẫn, luôn ở cạnh, quan tâm và làm em cười nhiều hơn. Hy vọng những mùa Noel sau, hay cả những ngày bình thường khác nữa, chúng mình vẫn sẽ ở cạnh nhau vui vẻ như thế này.',
+      'Cảm ơn em vì buổi tối nay và vì đã đến bên anh nhé. Chúc cô gái của anh một mùa Giáng sinh thật ấm áp, luôn xinh xắn và vui vẻ.',
     ],
-    closing: 'Giáng Sinh an lành nhé, em của anh.',
+    closing: 'Đi chơi về mệt rồi thì tẩy trang, nghỉ ngơi sớm đi, ngủ ngon nha!',
     signature: 'Nghị',
     action: 'Anh còn một món quà nữa...',
   } satisfies Letter & { action: string },
@@ -104,7 +103,3 @@ export const storyConfig = {
     fallbackNote: 'Thiết bị này chưa hiển thị được 3D, nên anh vẽ khu vườn bằng tranh cho em xem nhé.',
   },
 } as const
-
-export function countWords(text: string): number {
-  return text.split(/\s+/).filter(Boolean).length
-}

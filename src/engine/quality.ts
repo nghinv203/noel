@@ -104,7 +104,8 @@ export function readDeviceInfo(gl: WebGLRenderingContext | WebGL2RenderingContex
 
 /**
  * Theo dõi frame time; gọi onDegrade khi máy chạy chậm kéo dài.
- * Trả về hàm nhận dt (giây) mỗi frame.
+ * Hai bậc liền không nhanh lên được (vd. máy tự giới hạn 30 fps để tiết kiệm pin) thì thôi,
+ * vì hạ tiếp chỉ làm mờ hình. Trả về hàm nhận dt (giây) mỗi frame.
  */
 export function createFrameMonitor(onDegrade: () => boolean, budgetMs = 22, windowSec = 3) {
   let acc = 0
@@ -112,6 +113,8 @@ export function createFrameMonitor(onDegrade: () => boolean, budgetMs = 22, wind
   let slowFor = 0
   let cooldown = 2 // bỏ qua vài giây đầu (compile shader)
   let exhausted = false
+  let before = Infinity
+  let useless = 0
   return (dt: number) => {
     if (exhausted) return
     if (cooldown > 0) {
@@ -128,7 +131,9 @@ export function createFrameMonitor(onDegrade: () => boolean, budgetMs = 22, wind
     if (slowFor >= windowSec) {
       slowFor = 0
       cooldown = 2
-      exhausted = !onDegrade()
+      useless = avgMs > before * 0.92 ? useless + 1 : 0
+      before = avgMs
+      exhausted = useless >= 2 || !onDegrade()
     }
   }
 }

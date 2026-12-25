@@ -5,7 +5,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js'
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { CameraRig } from './CameraRig'
 import { createFrameMonitor, type QualitySettings } from './quality'
-import { disposeTree, sharedTime } from './shared'
+import { disposeTree, sharedPixelRatio, sharedTime } from './shared'
 
 export type FrameFn = (t: number, dt: number) => void
 
@@ -20,11 +20,14 @@ export class Engine {
   private frameFns = new Set<FrameFn>()
   private timer = new THREE.Timer()
   private running = false
+  private elapsed = 0
+  /** 1 = cập nhật bóng mỗi frame; lớn hơn = thưa hơn (bậc hạ cuối cùng). */
+  private shadowEvery = 1
+  private frame = 0
   private dpr: number
   private monitor: (dt: number) => void
   private ro: ResizeObserver
   onContextLost: (() => void) | null = null
-  onDprChange: ((dpr: number) => void) | null = null
   debugEl: HTMLElement | null = null
   private debugAcc = 0
   private debugFrames = 0
@@ -47,6 +50,7 @@ export class Engine {
     this.renderer.shadowMap.type = THREE.PCFShadowMap
     this.dpr = Math.min(window.devicePixelRatio || 1, quality.maxDpr)
     this.renderer.setPixelRatio(this.dpr)
+    sharedPixelRatio.value = this.dpr
 
     this.camera = new THREE.PerspectiveCamera(45, 1, 0.1, 1200)
     this.rig = new CameraRig(this.camera)
@@ -68,13 +72,16 @@ export class Engine {
 
     canvas.addEventListener('webglcontextlost', this.handleContextLost)
     document.addEventListener('visibilitychange', this.handleVisibility)
-    this.ro = new ResizeObserver(() => this.resize())
+    this.ro = new ResizeObserver(() => {
+      this.resize()
+      // đổi kích thước xoá canvas ngay trước khi trình duyệt vẽ → vẽ lại liền để không chớp
+      if (this.running) {
+        this.rig.update(this.elapsed, 0)
+        this.draw()
+      }
+    })
     this.ro.observe(canvas)
     this.resize()
-  }
-
-  get pixelRatio() {
-    return this.dpr
   }
 
   onFrame(fn: FrameFn) {
@@ -82,13 +89,49 @@ export class Engine {
     return () => this.frameFns.delete(fn)
   }
 
-  /** Biên dịch shader trước để tránh giật khi object xuất hiện lần đầu. */
-  async precompile() {
+  private draw() {
+    if (this.composer) this.composer.render()
+    else this.renderer.render(this.scene, this.camera)
+  }
+
+  /**
+   * Biên dịch shader của mọi vật liệu trong scene (kể cả vật thể đang ẩn), theo bộ đèn đang hiện.
+   * World giữ số đèn không đổi giữa các beat nên một lần là đủ.
+   */
+  async compile() {
     try {
-      await this.renderer.compileAsync(this.scene, this.camera)
+      // vẽ qua composer dùng tone mapping/không gian màu khác vẽ thẳng ra canvas → biên dịch đúng đích
+      this.renderer.setRenderTarget(this.composer?.readBuffer ?? null)
+      const done = this.renderer.compileAsync(this.scene, this.camera)
+      this.renderer.setRenderTarget(null)
+      await done
     } catch {
-      /* không bắt buộc */
+      this.renderer.setRenderTarget(null) // không bắt buộc: lần vẽ đầu sẽ tự biên dịch
     }
+  }
+
+  /** Vẽ thử một frame với mọi vật thể của beat hiện tại để geometry, texture, shadow map lên GPU từ lúc còn màn loading. */
+  prime() {
+    const restore: (() => void)[] = []
+    for (const root of this.scene.children) {
+      if (!root.visible) continue
+      root.traverse((o) => {
+        if ((o as THREE.Light).isLight) return // số đèn phải đúng như lúc chạy thật
+        const { visible, frustumCulled } = o
+        restore.push(() => Object.assign(o, { visible, frustumCulled }))
+        o.visible = true
+        o.frustumCulled = false
+      })
+    }
+    this.draw()
+    for (const fn of restore) fn()
+  }
+
+  /** Vẽ lại rồi chép khung hình lên canvas 2D (phải cùng một tác vụ vì WebGL không giữ buffer sau khi hiển thị). */
+  snapshot(target: CanvasRenderingContext2D, alpha: number) {
+    this.draw()
+    target.globalAlpha = alpha
+    target.drawImage(this.canvas, 0, 0, target.canvas.width, target.canvas.height)
   }
 
   start() {
@@ -106,13 +149,14 @@ export class Engine {
   private tick = (timestamp: number) => {
     this.timer.update(timestamp)
     const dt = Math.min(this.timer.getDelta(), 1 / 20)
-    const t = this.timer.getElapsed()
+    // cộng dồn dt đã kẹp: sau một lần khựng, tuyết và chuyển động đi tiếp chứ không nhảy cóc
+    const t = (this.elapsed += dt)
     sharedTime.value = t
     for (const fn of this.frameFns) fn(t, dt)
     this.rig.update(t, dt)
-    if (this.composer) this.composer.render(dt)
-    else this.renderer.render(this.scene, this.camera)
-    this.monitor(dt)
+    this.monitor(dt) // trước khi vẽ: hạ DPR xoá canvas, vẽ sau thì không lộ khung trống
+    if (this.shadowEvery > 1) this.renderer.shadowMap.needsUpdate = ++this.frame % this.shadowEvery === 0
+    this.draw()
     if (this.debugEl) this.updateDebug(dt)
   }
 
@@ -126,32 +170,31 @@ export class Engine {
     const info = this.renderer.info
     this.debugEl!.textContent =
       `${fps.toFixed(0)} fps · ${this.quality.tier} · dpr ${this.dpr.toFixed(2)}` +
-      ` · bloom ${this.composer ? 'on' : 'off'} · shadows ${this.renderer.shadowMap.enabled ? 'on' : 'off'}` +
+      ` · bloom ${this.bloom?.enabled ? 'on' : 'off'} · shadows ${this.renderer.shadowMap.enabled ? `1/${this.shadowEvery}` : 'off'}` +
       ` · calls ${info.render.calls} · geo ${info.memory.geometries} · tex ${info.memory.textures}`
   }
 
-  /** Hạ chất lượng từng bậc khi máy chạy chậm. Trả về false khi không còn gì để hạ. */
+  /**
+   * Hạ chất lượng từng bậc khi máy chạy chậm. Trả về false khi không còn gì để hạ.
+   * Không bậc nào được làm shader biên dịch lại (bỏ composer hay tắt hẳn bóng đều gây khựng cả giây).
+   */
   private degrade(): boolean {
     // bloom tốn nhất và ít ảnh hưởng tới độ nét → bỏ trước, rồi mới giảm DPR
-    if (this.composer) {
-      this.composer.dispose()
-      this.composer = null
-      this.bloom = null
+    if (this.bloom?.enabled) {
+      this.bloom.enabled = false
       return true
     }
     if (this.dpr > 1) {
       this.dpr = Math.max(1, this.dpr - 0.25)
+      sharedPixelRatio.value = this.dpr
       this.renderer.setPixelRatio(this.dpr)
+      this.composer?.setPixelRatio(this.dpr)
       this.resize()
-      this.onDprChange?.(this.dpr)
       return true
     }
-    if (this.renderer.shadowMap.enabled) {
-      this.renderer.shadowMap.enabled = false
-      this.scene.traverse((o) => {
-        const m = (o as THREE.Mesh).material as THREE.Material | undefined
-        if (m) m.needsUpdate = true
-      })
+    if (this.renderer.shadowMap.enabled && this.shadowEvery === 1) {
+      this.renderer.shadowMap.autoUpdate = false
+      this.shadowEvery = 3
       return true
     }
     return false
@@ -162,7 +205,6 @@ export class Engine {
     const h = this.canvas.clientHeight || window.innerHeight
     this.renderer.setSize(w, h, false)
     this.composer?.setSize(w, h)
-    this.bloom?.resolution.set(w / 2, h / 2)
     this.rig.resize(w, h)
   }
 

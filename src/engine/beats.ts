@@ -61,7 +61,7 @@ const gift: Beat = {
       ctx.rig.cut(shots.giftReveal)
       ctx.track(ctx.move(shots.giftHero, 5.5, 'power2.out'))
     }
-    ctx.veilTo(0, 1.6)
+    ctx.track(ctx.veilTo(0, 1.6))
     ctx.phase('await')
   },
   interact(ctx) {
@@ -262,7 +262,6 @@ const crystal: Beat = {
   enter(ctx) {
     const { petalBox: box, heart, heartAnchor, heartBurst, heartMotes, bear, bunny } = ctx.world
     const tl = ctx.tl()
-    tl.add(ctx.rig.zoom(1, 1.5), 0)
     // 1. Camera tiến tới hộp quà
     tl.add(ctx.move(shots.crystalWide, 6.5, 'power2.inOut', 9), 0)
     tl.call(() => {
@@ -289,7 +288,10 @@ const crystal: Beat = {
       audio.sfx.sparkle(10)
     }, [], 9.4)
     tl.to(box.glow.scale, { x: 7, y: 7, z: 7, duration: 0.8, ease: 'power2.out', yoyo: true, repeat: 1 }, 9.4)
-    tl.to(box.emissive, { value: 0.35, duration: 2 }, 10.5)
+    tl.to(box.emissive, { value: 0.12, duration: 2 }, 10.5)
+    // bùng xong thì dịu lại, nếu không hộp và nền tuyết cháy trắng, mất hẳn hình
+    tl.to(box.light, { intensity: 5, duration: 2.5, ease: 'sine.inOut' }, 10.5)
+    tl.to(box.glow.material, { opacity: 0.22, duration: 2.5, ease: 'sine.inOut' }, 10.5)
     // 5–8. Trái tim pha lê bay lên, xoay, toả hạt, nhịp sáng
     tl.to(heartAnchor.position, { y: K.y + 2.65, duration: 4, ease: 'sine.inOut' }, 9.8)
     tl.to(heartAnchor.scale, { x: 1, y: 1, z: 1, duration: 4, ease: 'sine.inOut' }, 9.8)
@@ -334,7 +336,6 @@ const finale: Beat = {
   enter(ctx) {
     const { heartAnchor, heart, tree, garden: g, env, snow, waves, fireworks, bear, bunny } = ctx.world
     const tl = ctx.tl()
-    tl.add(ctx.rig.zoom(1, 1.5), 0)
     tl.add(ctx.move(shots.finaleHeart, 1.6, 'sine.inOut'), 0)
     // 1. Trái tim bay lên trên ngọn cây; khu vườn nín thở
     tl.to(tree.lit, { value: 0, duration: 1.2, ease: 'sine.in' }, 0.6)
@@ -382,7 +383,8 @@ const finale: Beat = {
           fw.fire(cam.position.clone().addScaledVector(dir, 48 + Math.random() * 16), c1, c2)
           audio.sfx.pop()
         })
-        loop.to({}, { duration: 1.1 + Math.random() * 0.6 })
+        loop.call(() => void loop.timeScale(0.8 + Math.random() * 0.45)) // nhịp mỗi quả một khác
+        loop.to({}, { duration: 1.4 })
       }, [], 10.2)
     }
     // 7–9. Camera cẩu lên cao và lùi ra, để lộ toàn bộ khu vườn (sương lùi xa theo)

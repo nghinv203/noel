@@ -117,10 +117,18 @@ function toFallback() {
   inset: 0;
   pointer-events: none;
   background: radial-gradient(130% 95% at 50% 42%, rgb(91 70 110 / 0) 58%, rgb(91 70 110 / 0.16) 100%);
-  transition: background 1.5s ease;
 }
-.app--night .vignette {
+/* gradient không chuyển tiếp được: lớp đêm nằm riêng và chỉ đổi độ mờ */
+.vignette::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 1.5s ease;
   background: radial-gradient(130% 95% at 50% 42%, rgb(30 22 48 / 0) 55%, rgb(30 22 48 / 0.3) 100%);
+}
+.app--night .vignette::after {
+  opacity: 1;
 }
 .overlay {
   position: absolute;

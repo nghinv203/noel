@@ -11,6 +11,8 @@ import { buildWorld } from './world/world'
 export interface ExperienceOptions {
   canvas: HTMLCanvasElement
   veil: HTMLElement
+  /** Canvas 2D phủ trên cảnh 3D, giữ khung hình cũ khi hoà cảnh. */
+  dissolve: HTMLCanvasElement
   director: Director
   reducedMotion: boolean
   debugEl?: HTMLElement | null
@@ -32,7 +34,7 @@ export function probeWebGL(): WebGLRenderingContext | WebGL2RenderingContext | n
 }
 
 export async function createExperience(opts: ExperienceOptions): Promise<Experience> {
-  const { canvas, veil, director, reducedMotion } = opts
+  const { canvas, veil, dissolve, director, reducedMotion } = opts
   const params = new URLSearchParams(location.search)
 
   const probe = probeWebGL()
@@ -46,13 +48,36 @@ export async function createExperience(opts: ExperienceOptions): Promise<Experie
   if (params.has('debug') && opts.debugEl) engine.debugEl = opts.debugEl
   director.setLoadProgress(0.1)
 
-  const world = await buildWorld(engine.scene, engine.renderer, quality, engine.pixelRatio, (p) =>
-    director.setLoadProgress(0.1 + p * 0.8),
-  )
-  engine.onDprChange = (dpr) => world.snow.setPixelRatio(dpr)
+  const world = await buildWorld(engine.scene, engine.renderer, quality, (p) => director.setLoadProgress(0.1 + p * 0.5))
   engine.onFrame((t, dt) => world.update(t, dt, engine.camera))
   // dành cho QA: soi renderer.info / camera / world từ console khi bật ?debug
-  if (params.has('debug')) Object.assign(window, { __noel: { engine, world } })
+  if (params.has('debug')) Object.assign(window, { __noel: { engine, world, director, gsap } })
+
+  // máy khựng thì chuyển động chậm lại một nhịp (cùng ngưỡng với dt của Engine), không nhảy cóc để đuổi kịp
+  gsap.ticker.lagSmoothing(50, 50)
+
+  /* ------------------ Hoà cảnh ------------------ */
+  // Giữ lại khung hình cuối của cảnh cũ rồi cho nó tan dần: mọi thay đổi tức thời của world
+  // (chỗ đứng nhân vật, ánh sáng, cắt máy quay) xảy ra bên dưới, người xem chỉ thấy cảnh hoà vào nhau.
+  const still = dissolve.getContext('2d')!
+  const mix = { value: 0 }
+  const showMix = () => {
+    dissolve.style.opacity = String(mix.value)
+    dissolve.style.visibility = mix.value > 0 ? 'visible' : 'hidden'
+  }
+  const dissolveThrough = (change: () => void, duration = 1.1) => {
+    if (dissolve.width !== canvas.width || dissolve.height !== canvas.height) {
+      dissolve.width = canvas.width
+      dissolve.height = canvas.height
+      mix.value = 0
+    }
+    // đang hoà dở thì trộn tiếp lên ảnh cũ đúng theo độ mờ hiện tại, không bị giật
+    engine.snapshot(still, 1 - mix.value)
+    mix.value = 1
+    showMix()
+    change()
+    gsap.to(mix, { value: 0, duration, ease: 'sine.inOut', overwrite: true, onUpdate: showMix })
+  }
 
   /* ------------------ Beat runner ------------------ */
   let current: BeatId = director.state.beat
@@ -64,7 +89,6 @@ export async function createExperience(opts: ExperienceOptions): Promise<Experie
   const killAll = () => {
     for (const a of animations) a.kill()
     animations = []
-    gsap.killTweensOf(engine.camera)
     engine.rig.settle()
   }
 
@@ -80,29 +104,29 @@ export async function createExperience(opts: ExperienceOptions): Promise<Experie
     next: () => director.advance(true),
     move(s, duration, ease = 'power2.inOut', arc = 0) {
       if (!reducedMotion) return engine.rig.moveTo(s, { duration, ease, arc })
-      // Giảm chuyển động: mờ dần → cắt cảnh → hiện lại
-      const tl = gsap.timeline()
-      tl.to(veil, { opacity: 0.85, duration: 0.35 })
-      tl.call(() => engine.rig.cut(s))
-      tl.to(veil, { opacity: 0, duration: 0.45 })
-      return tl
+      // Giảm chuyển động: cắt máy quay dưới lớp hoà cảnh thay vì bay
+      return gsap.delayedCall(0, () => dissolveThrough(() => engine.rig.cut(s)))
     },
     veilTo(opacity, duration) {
       return gsap.to(veil, { opacity, duration, ease: 'sine.inOut' })
     },
   }
 
-  const offBeat = director.onBeat((beat) => {
+  const enterBeat = (beat: BeatId) => {
     killAll()
     current = beat
-    engine.camera.fov = engine.rig.baseFov(engine.camera.aspect)
-    engine.camera.updateProjectionMatrix()
     engine.rig.drift = reducedMotion ? 0 : 1
     world.pose(beat)
     audio.setBeat(beat)
+    track(engine.rig.zoom(1, 1.6)) // thả zoom của cảnh trước (thư, trái tim) ra từ từ
     // gift/garden tự điều khiển màn che; các beat khác luôn bắt đầu với màn che mở
     if (beat !== 'gift' && beat !== 'garden') track(ctx.veilTo(0, 0.8))
     beats[beat].enter(ctx)
+  }
+  const offBeat = director.onBeat((beat) => {
+    // màn che đang kín (mở đầu, chui vào hộp quà) thì không có gì để hoà
+    if (Number(veil.style.opacity || 1) > 0.95) enterBeat(beat)
+    else dissolveThrough(() => enterBeat(beat))
   })
   const offInteract = director.onInteract(() => beats[current].interact?.(ctx))
 
@@ -129,6 +153,7 @@ export async function createExperience(opts: ExperienceOptions): Promise<Experie
   /* ------------------ Chạm vào vật thể 3D ------------------ */
   const raycaster = new THREE.Raycaster()
   const ndc = new THREE.Vector2()
+  let mouseMoved = false
   let down: { x: number; y: number; t: number } | null = null
   const toNdc = (e: PointerEvent) => {
     const r = canvas.getBoundingClientRect()
@@ -157,18 +182,32 @@ export async function createExperience(opts: ExperienceOptions): Promise<Experie
   const onMove = (e: PointerEvent) => {
     toNdc(e)
     engine.rig.setPointer(ndc.x, ndc.y)
-    if (e.pointerType === 'mouse') canvas.style.cursor = director.state.phase === 'await' && hit() ? 'pointer' : 'default'
+    mouseMoved = e.pointerType === 'mouse'
   }
+  // chuột bắn sự kiện dày hơn khung hình: chỉ dò tối đa một lần mỗi frame, và chỉ khi đang chờ chạm
+  engine.onFrame(() => {
+    const waiting = director.state.phase === 'await'
+    if (!waiting && canvas.style.cursor) canvas.style.cursor = ''
+    if (!waiting || !mouseMoved) return
+    mouseMoved = false
+    canvas.style.cursor = hit() ? 'pointer' : ''
+  })
   canvas.addEventListener('pointerdown', onDown)
   canvas.addEventListener('pointerup', onUp)
   canvas.addEventListener('pointermove', onMove)
 
   /* ------------------ Khởi động ------------------ */
-  // compile shader của mọi object (kể cả đang ẩn) trước khi hiện, rồi đưa world về beat đầu
-  engine.scene.traverse((o) => (o.visible = true))
   engine.rig.cut({ target: new THREE.Vector3(0, 0.6, 0), dir: new THREE.Vector3(0, 0.4, 1).normalize(), radius: 2.4 })
   engine.rig.update(0, 0)
-  await engine.precompile()
+  world.pose(director.state.beat) // bộ đèn phải đúng như lúc chạy thật trước khi biên dịch
+  await engine.compile()
+  director.setLoadProgress(0.9)
+  // ba beat này gộp lại chứa đủ mọi vật thể của câu chuyện
+  for (const beat of ['gift', 'letter', 'crystal'] as const) {
+    world.pose(beat)
+    engine.prime()
+    await new Promise(requestAnimationFrame) // nhường một frame cho màn loading
+  }
   world.pose(director.state.beat)
   director.setLoadProgress(1)
   engine.start()
@@ -180,6 +219,7 @@ export async function createExperience(opts: ExperienceOptions): Promise<Experie
   return {
     dispose() {
       killAll()
+      gsap.killTweensOf(mix)
       offBeat()
       offInteract()
       stopLift()

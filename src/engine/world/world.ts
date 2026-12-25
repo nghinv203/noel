@@ -58,7 +58,6 @@ export async function buildWorld(
   scene: THREE.Scene,
   renderer: THREE.WebGLRenderer,
   q: QualitySettings,
-  pixelRatio: number,
   progress: (p: number) => void,
 ): Promise<World> {
   const yieldFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()))
@@ -67,7 +66,7 @@ export async function buildWorld(
   progress(0.15)
   await yieldFrame()
 
-  const snow = createSnow(q.snow, pixelRatio)
+  const snow = createSnow(q.snow)
   scene.add(snow.points)
 
   /* ----- Sân khấu hộp quà mở đầu ----- */
@@ -158,18 +157,16 @@ export async function buildWorld(
   }
   const gift = createGiftBox(q)
   giftStage.add(gift.group)
-  const giftBurst = createBurst({ count: q.tier === 'low' ? 160 : 320, speed: 4.5, gravity: 0.25, life: 2.6, size: 0.12, seed: 9 }, pixelRatio)
+  const giftBurst = createBurst({ count: q.tier === 'low' ? 160 : 320, speed: 4.5, gravity: 0.25, life: 2.6, size: 0.12, seed: 9 })
   giftStage.add(giftBurst.points)
   const giftMotes = createMotes(
     { count: 120, center: new THREE.Vector3(0, 0, 0), radius: 4.5, height: 4, size: 0.07, colors: ['#FFE3B0', '#FFC9D8', '#FFFFFF'], rise: 0.15, seed: 5 },
-    pixelRatio,
   )
   giftStage.add(giftMotes.points)
   const globe = createSnowGlobe(2.3, 0.6)
   giftStage.add(globe.group)
   const globeSnow = createMotes(
     { count: q.tier === 'low' ? 90 : 180, center: new THREE.Vector3(0, 0.05, 0), radius: 1.35, height: 2.7, size: 0.085, colors: ['#FFFFFF', '#FFF1DA', '#FFE3EC'], rise: -0.22, seed: 21 },
-    pixelRatio,
   )
   giftStage.add(globeSnow.points)
   scene.add(giftStage)
@@ -177,7 +174,7 @@ export async function buildWorld(
   await yieldFrame()
 
   /* ----- Khu vườn ----- */
-  const garden = createGarden(q, pixelRatio)
+  const garden = createGarden(q)
   scene.add(garden.group)
   progress(0.5)
   await yieldFrame()
@@ -206,11 +203,10 @@ export async function buildWorld(
   const heartAnchor = new THREE.Group()
   heartAnchor.add(heart.group)
   scene.add(heartAnchor)
-  const heartBurst = createBurst({ count: q.tier === 'low' ? 160 : 300, speed: 3.5, gravity: 0.1, life: 2.8, size: 0.13, seed: 13 }, pixelRatio)
+  const heartBurst = createBurst({ count: q.tier === 'low' ? 160 : 300, speed: 3.5, gravity: 0.1, life: 2.8, size: 0.13, seed: 13 })
   scene.add(heartBurst.points)
   const heartMotes = createMotes(
     { count: q.tier === 'low' ? 60 : 140, center: new THREE.Vector3(0, -1.2, 0), radius: 1.8, height: 3.2, size: 0.06, colors: ['#FFD1DC', '#F3D9A8', '#FFFFFF', '#E8D9FF'], rise: 0.25, seed: 17 },
-    pixelRatio,
   )
   heartAnchor.add(heartMotes.points)
 
@@ -218,7 +214,7 @@ export async function buildWorld(
   const fwCount = q.tier === 'low' ? 3 : q.tier === 'medium' ? 4 : 6
   const fireworks: Burst[] = []
   for (let i = 0; i < fwCount; i++) {
-    const fw = createBurst({ count: q.fireworkParticles, speed: 18, gravity: 1.8, life: 2.6, size: 0.7, seed: 100 + i, additive: false }, pixelRatio)
+    const fw = createBurst({ count: q.fireworkParticles, speed: 18, gravity: 1.8, life: 2.6, size: 0.7, seed: 100 + i, additive: false })
     scene.add(fw.points)
     fireworks.push(fw)
   }
@@ -234,6 +230,14 @@ export async function buildWorld(
   spot.position.copy(layout.confession).add(new THREE.Vector3(0.5, 10, 4))
   spot.target.position.copy(layout.confession)
   scene.add(spot, spot.target)
+
+  // Three.js biên dịch lại mọi vật liệu khi SỐ đèn đang hiện thay đổi (khựng cả giây), nên mọi beat
+  // dùng đúng một số lượng: khu vườn có các đèn lồng + cây hồng + cây thông; hộp quà bù bằng đèn tắt;
+  // cảnh pha lê mượn suất của những đèn lồng xa nó nhất.
+  const spareLanterns = [...garden.lanternLights].sort(
+    (a, b) => b.position.distanceToSquared(layout.crystal) - a.position.distanceToSquared(layout.crystal),
+  )
+  for (let i = 0; i < garden.lanternLights.length; i++) giftStage.add(new THREE.PointLight('#FFFFFF', 0, 1))
 
   progress(0.8)
   await yieldFrame()
@@ -287,6 +291,10 @@ export async function buildWorld(
       garden.group.visible = !inGift
       tree.group.visible = !inGift
       for (const c of characters) c.root.visible = !inGift
+      spot.visible = !inGift // hộp quà có đèn chiếu riêng
+      petalBox.light.visible = beat === 'crystal' // màn kết không dùng tới
+      const borrowed = beat === 'crystal' ? 2 : beat === 'finale' ? 1 : 0
+      spareLanterns.forEach((l, i) => (l.visible = i >= borrowed))
 
       env.fog.near = inGift ? 12 : 26
       env.fog.far = inGift ? 55 : 145
@@ -362,7 +370,7 @@ export async function buildWorld(
       }
 
       world.pickables =
-        beat === 'gift' ? [gift.pickTarget] : beat === 'letter' ? [envelope.group] : beat === 'crystal' ? [heart.group] : []
+        beat === 'gift' ? [gift.pickTarget, globe.group] : beat === 'letter' ? [envelope.group] : beat === 'crystal' ? [heart.group] : []
     },
 
     update(t, dt, camera) {

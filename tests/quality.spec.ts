@@ -38,6 +38,18 @@ describe('frame monitor', () => {
     for (let i = 0; i < 60 * 30; i++) tick(1 / 20) // 50ms frames for 30s
     expect(calls).toBe(2)
   })
+  it('stops lowering quality when it does not help (30fps power-saving cap)', () => {
+    let calls = 0
+    const tick = createFrameMonitor(() => (calls++, true))
+    for (let i = 0; i < 30 * 60; i++) tick(1 / 30)
+    expect(calls).toBe(2)
+  })
+  it('keeps lowering while each step makes frames faster', () => {
+    let calls = 0
+    const tick = createFrameMonitor(() => (calls++, true))
+    for (let i = 0; i < 6000; i++) tick(0.05 * 0.8 ** Math.min(calls, 4))
+    expect(calls).toBe(4) // 50 → 40 → 32 → 25.6 → 20.5 ms, dưới ngưỡng 22 ms
+  })
   it('does not degrade at 60fps', () => {
     let calls = 0
     const tick = createFrameMonitor(() => (calls++, true))

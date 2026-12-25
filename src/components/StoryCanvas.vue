@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { audio } from '../audio/audio'
 import { director } from '../state/director'
 import type { Experience } from '../engine/experience'
 
 const emit = defineEmits<{ fatal: [] }>()
 const canvas = ref<HTMLCanvasElement | null>(null)
 const veil = ref<HTMLElement | null>(null)
+const dissolve = ref<HTMLCanvasElement | null>(null)
 const debugEl = ref<HTMLElement | null>(null)
 const debug = new URLSearchParams(location.search).has('debug')
 let experience: Experience | null = null
@@ -34,11 +36,17 @@ onMounted(async () => {
   try {
     await loadFonts()
     director.setLoadProgress(0.06)
+    try {
+      audio.prepare()
+    } catch {
+      /* không có âm thanh vẫn xem được; cú chạm đầu tiên sẽ thử lại và báo lỗi nếu cần */
+    }
     const { createExperience } = await import('../engine/experience')
     if (disposed) return
     experience = await createExperience({
       canvas: canvas.value!,
       veil: veil.value!,
+      dissolve: dissolve.value!,
       director,
       reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
       debugEl: debugEl.value,
@@ -64,6 +72,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="canvas-host">
     <canvas ref="canvas" class="gl" aria-label="Khu vườn Giáng Sinh 3D" role="img" />
+    <canvas ref="dissolve" class="dissolve" aria-hidden="true" />
     <div ref="veil" class="veil" aria-hidden="true" />
     <pre v-if="debug" ref="debugEl" class="debug" aria-hidden="true" />
   </div>
@@ -80,6 +89,14 @@ onBeforeUnmount(() => {
   height: 100%;
   touch-action: none;
   outline: none;
+}
+.dissolve {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  visibility: hidden;
+  pointer-events: none;
 }
 .veil {
   position: absolute;

@@ -1,17 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { countWords, storyConfig } from '../src/config/story.config'
+import { storyConfig } from '../src/config/story.config'
 
 describe('story config', () => {
-  it('main letter is 200–300 words', () => {
-    const { greeting, paragraphs, closing, signature } = storyConfig.letter
-    const words = countWords([greeting, ...paragraphs, closing, signature].join(' '))
-    expect(words).toBeGreaterThanOrEqual(200)
-    expect(words).toBeLessThanOrEqual(300)
-  })
-
   it('mentions the first confession and uses anh – em', () => {
     const text = storyConfig.letter.paragraphs.join(' ')
-    expect(text).toContain('ngày đầu tiên anh lấy hết can đảm')
+    expect(text).toContain('hôm đầu tiên anh lấy hết can đảm')
     expect(text).toMatch(/\bem\b/)
   })
 

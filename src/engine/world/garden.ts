@@ -56,7 +56,7 @@ function isClear(x: number, z: number, margin = 0) {
   return true
 }
 
-export function createGarden(q: QualitySettings, pixelRatio: number): Garden {
+export function createGarden(q: QualitySettings): Garden {
   const group = new THREE.Group()
   const rand = seeded(5)
   const mtx = new THREE.Matrix4()
@@ -404,7 +404,6 @@ export function createGarden(q: QualitySettings, pixelRatio: number): Garden {
       colors: ['#FFE3B0', '#FFC9D8', '#DCCFFF', '#CDE6FF'],
       rise: 0.12,
     },
-    pixelRatio,
   )
   group.add(motes.points)
   const heartMotes = createMotes(
@@ -419,7 +418,6 @@ export function createGarden(q: QualitySettings, pixelRatio: number): Garden {
       heart: true,
       seed: 31,
     },
-    pixelRatio,
   )
   heartMotes.opacity.value = 0
   group.add(heartMotes.points)
@@ -462,7 +460,7 @@ export function createGarden(q: QualitySettings, pixelRatio: number): Garden {
         const s = starBase[i]
         pos.copy(s.p)
         pos.y += Math.sin(t * 0.6 + s.ph) * 0.4
-        tmpQ.setFromAxisAngle(UP, t * 0.5 + s.ph)
+        tmpQ.setFromAxisAngle(UP, Math.sin(t * 0.5 + s.ph) * 0.6) // đung đưa, không xoay ngang thành thanh mỏng
         scl.setScalar(s.s)
         mtx.compose(pos, tmpQ, scl)
         floatingStars.setMatrixAt(i, mtx)

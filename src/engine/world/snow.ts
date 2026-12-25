@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { seeded, sharedTime } from '../shared'
+import { seeded, sharedPixelRatio, sharedTime } from '../shared'
 
 export interface Snow {
   points: THREE.Points
@@ -7,7 +7,6 @@ export interface Snow {
   intensity: { value: number }
   /** Tâm khối tuyết, bám theo camera. */
   center: THREE.Vector3
-  setPixelRatio(pr: number): void
 }
 
 /**
@@ -15,7 +14,7 @@ export interface Snow {
  * Vị trí tính hoàn toàn trên GPU từ thời gian (rơi + gió + trôi ngang),
  * quấn vòng bằng mod nên không cần cập nhật CPU mỗi frame.
  */
-export function createSnow(count: number, pixelRatio: number): Snow {
+export function createSnow(count: number): Snow {
   const rand = seeded(42)
   const seeds = new Float32Array(count * 4)
   for (let i = 0; i < count; i++) seeds.set([rand(), rand(), rand(), rand()], i * 4)
@@ -26,7 +25,6 @@ export function createSnow(count: number, pixelRatio: number): Snow {
 
   const intensity = { value: 1 }
   const center = new THREE.Vector3()
-  const uPR = { value: pixelRatio }
 
   const mat = new THREE.ShaderMaterial({
     transparent: true,
@@ -37,7 +35,7 @@ export function createSnow(count: number, pixelRatio: number): Snow {
       uCenter: { value: center },
       uBox: { value: new THREE.Vector3(60, 34, 60) },
       uWind: { value: new THREE.Vector2(0.35, 0.12) },
-      uPR,
+      uPR: sharedPixelRatio,
     },
     vertexShader: /* glsl */ `
       attribute vec4 aSeed;
@@ -79,8 +77,5 @@ export function createSnow(count: number, pixelRatio: number): Snow {
     points,
     intensity,
     center,
-    setPixelRatio(pr: number) {
-      uPR.value = pr
-    },
   }
 }

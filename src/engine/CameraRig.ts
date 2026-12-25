@@ -43,6 +43,18 @@ export class CameraRig {
    */
   liftTarget = 0
   private lift = 0
+  private liftVel = 0
+  /** Hệ số zoom trên FOV gốc (1 = không zoom); giữ nguyên khi đổi kích thước màn hình. */
+  private zoomLevel = { value: 1 }
+  /** Vị trí/điểm nhìn thật của frame trước và vận tốc của chúng, để chuyển động mới nối tiếp chuyển động cũ. */
+  private lastPos = new THREE.Vector3()
+  private lastLook = new THREE.Vector3()
+  private velPos = new THREE.Vector3()
+  private velLook = new THREE.Vector3()
+  /** Đà còn lại của chuyển động bị thay thế: v0·t·e^(−t/τ), khởi đầu đúng vận tốc cũ rồi tắt dần về 0. */
+  private carryPos = new THREE.Vector3()
+  private carryLook = new THREE.Vector3()
+  private carryT = 0
   private appliedLift = NaN
   private size = { w: 1, h: 1 }
 
@@ -76,6 +88,12 @@ export class CameraRig {
     this.current = s
     this.positionFor(s, this.pos)
     this.look.copy(s.target)
+    gsap.killTweensOf(this.zoomLevel)
+    this.zoomLevel.value = 1
+    // cắt cảnh: không mang theo đà của cảnh cũ
+    for (const v of [this.velPos, this.velLook, this.carryPos, this.carryLook]) v.set(0, 0, 0)
+    this.lastPos.copy(this.pos)
+    this.lastLook.copy(this.look)
   }
 
   /** Điểm xuất phát được lấy khi tween thực sự bắt đầu (an toàn khi đặt trễ trong timeline). */
@@ -92,6 +110,7 @@ export class CameraRig {
       this.active = tween
       this.current = s
       this.moving = true
+      this.handOff()
       fromLook.copy(this.look)
       curve.v0.copy(this.pos)
       this.positionFor(s, curve.v2)
@@ -124,17 +143,22 @@ export class CameraRig {
 
   /** Dolly/zoom bằng FOV, tính theo FOV gốc của tỉ lệ màn hình. */
   zoom(factor: number, duration: number, ease = 'sine.inOut') {
-    return gsap.to(this.camera, {
-      fov: this.baseFov(this.camera.aspect) * factor,
-      duration,
-      ease,
-      onUpdate: () => this.camera.updateProjectionMatrix(),
-    })
+    return gsap.to(this.zoomLevel, { value: factor, duration, ease, overwrite: 'auto' })
   }
 
-  /** Gọi khi timeline bị huỷ giữa chừng. */
+  /** Gọi khi timeline bị huỷ giữa chừng: camera trôi chậm dần thay vì đứng khựng. */
   settle() {
+    if (this.moving) this.handOff()
     this.moving = false
+  }
+
+  /** Chốt chỗ camera đang đứng làm gốc mới và giữ lại vận tốc đang có. */
+  private handOff() {
+    this.pos.copy(this.lastPos)
+    this.look.copy(this.lastLook)
+    this.carryPos.copy(this.velPos)
+    this.carryLook.copy(this.velLook)
+    this.carryT = 0
   }
 
   setPointer(x: number, y: number) {
@@ -147,13 +171,19 @@ export class CameraRig {
     this.size.h = height
     this.appliedLift = NaN
     this.camera.aspect = aspect
-    this.camera.fov = this.baseFov(aspect)
+    this.camera.fov = this.baseFov(aspect) * this.zoomLevel.value
     this.camera.updateProjectionMatrix()
-    if (this.current && !this.moving) this.positionFor(this.current, this.pos)
+    if (this.current && !this.moving) {
+      this.positionFor(this.current, this.pos)
+      this.lastPos.copy(this.pos)
+    }
   }
 
   private applyLift(dt: number) {
-    this.lift = dt > 0 ? THREE.MathUtils.damp(this.lift, this.liftTarget, 2.5, dt) : this.liftTarget
+    // lò xo tắt dần tới hạn: khởi động từ vận tốc 0 nên khung hình không giật khi chữ vừa hiện
+    const w0 = 2.8
+    this.liftVel += (w0 * w0 * (this.liftTarget - this.lift) - 2 * w0 * this.liftVel) * dt
+    this.lift += this.liftVel * dt
     if (Math.abs(this.lift - this.appliedLift) < 1e-4) return
     this.appliedLift = this.lift
     const { w, h } = this.size
@@ -161,8 +191,27 @@ export class CameraRig {
     else this.camera.setViewOffset(w, h, 0, this.lift * h, w, h)
   }
 
+  /** Tính vị trí thật = đường bay + đà còn lại, rồi đo vận tốc cho lần chuyển động kế tiếp. */
+  private applyCarry(dt: number) {
+    this.carryT += dt
+    const k = this.carryT * Math.exp(-this.carryT / 0.45)
+    const measure = (base: THREE.Vector3, carry: THREE.Vector3, last: THREE.Vector3, vel: THREE.Vector3) => {
+      this.tmp.copy(base).addScaledVector(carry, k)
+      if (dt > 0) vel.copy(this.tmp).sub(last).divideScalar(dt)
+      last.copy(this.tmp)
+    }
+    measure(this.pos, this.carryPos, this.lastPos, this.velPos)
+    measure(this.look, this.carryLook, this.lastLook, this.velLook)
+  }
+
   update(t: number, dt: number) {
+    const fov = this.baseFov(this.camera.aspect) * this.zoomLevel.value
+    if (Math.abs(fov - this.camera.fov) > 1e-4) {
+      this.camera.fov = fov
+      this.camera.updateProjectionMatrix()
+    }
     this.applyLift(dt)
+    this.applyCarry(dt)
     this.pointerSmooth.lerp(this.pointer, 1 - Math.exp(-dt * 2))
     const d = this.drift
     this.tmp.set(
@@ -170,9 +219,9 @@ export class CameraRig {
       Math.sin(t * 0.17 + 1.3) * 0.12 * d + this.pointerSmooth.y * 0.2 * d,
       0,
     )
-    this.camera.position.copy(this.pos)
+    this.camera.position.copy(this.lastPos)
     this.camera.position.x += this.tmp.x
     this.camera.position.y += this.tmp.y
-    this.camera.lookAt(this.look)
+    this.camera.lookAt(this.lastLook)
   }
 }

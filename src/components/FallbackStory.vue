@@ -169,10 +169,17 @@ const opened = computed(() => s.beat !== 'gift' || s.phase === 'cinematic')
   inset: 0;
   overflow: hidden;
   background: linear-gradient(180deg, #a9c3ec 0%, #d3c3ee 45%, #fbd8df 75%, #fbf6f6 100%);
-  transition: background 1.5s ease;
 }
-.fallback.night {
+.fallback::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 1.5s ease;
   background: linear-gradient(180deg, #3a3a72 0%, #6e6299 45%, #c79cc6 78%, #e7dcef 100%);
+}
+.fallback.night::before {
+  opacity: 1;
 }
 /* Mặt tuyết nối tiếp mặt đất của SVG xuống dưới khu chữ */
 .ground {

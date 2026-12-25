@@ -4,6 +4,9 @@ import type { QualitySettings } from './quality'
 /** Uniform thời gian dùng chung cho mọi shader (cập nhật 1 lần mỗi frame). */
 export const sharedTime = { value: 0 }
 
+/** Uniform tỉ lệ điểm ảnh dùng chung: mọi hệ hạt giữ đúng cỡ khi DPR bị hạ giữa chừng. */
+export const sharedPixelRatio = { value: 1 }
+
 export const palette = {
   snow: new THREE.Color('#FBF8F4'),
   cream: new THREE.Color('#F6EBDD'),
